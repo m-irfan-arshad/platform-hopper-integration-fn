@@ -1,15 +1,14 @@
 const { GoogleAuth } = require('google-auth-library');
 const { Pool } = require('pg');
+const config = require('./config');
 
 async function getFhirResource(fhirResourceType, fhirResourceId) {
+  const { app: { projectId, cloudRegion, datasetId, fhirStoreId, googleAuthUrl } } = config;
+
   const auth = new GoogleAuth({
-    scopes: 'https://www.googleapis.com/auth/cloud-platform',
+    scopes: googleAuthUrl,
   });
 
-  const projectId = 'medtel-349114';
-  const cloudRegion = 'us-central1';
-  const datasetId = 'datastore';
-  const fhirStoreId = 'adamStore';
   const resourceType = fhirResourceType;
   const resourceId = fhirResourceId;
   const urlGet = `https://healthcare.googleapis.com/v1/projects/${projectId}/locations/${cloudRegion}/datasets/${datasetId}/fhirStores/${fhirStoreId}/fhir/${resourceType}/${resourceId}`;
@@ -22,20 +21,17 @@ async function getFhirResource(fhirResourceType, fhirResourceId) {
 };
 
 async function updateDB(fhirResource) {
-  const databaseName = "postgres";
-  const instanceName = "medtel-349114:us-east1:instance1";
-  const username = "postgres";
-  const password = "password";
+  const { dbCredentials: { databaseName, host, username, password } } = config;
 
   const credentials = {
     user: username,
-    host: `/cloudsql/${instanceName}`,
+    host: host,
     database: databaseName,
     password: password,
   };
 
    const text = `INSERT INTO appointments (id, appointmentStart, appointmentStatus, json) VALUES ($1, $2, $3, $4)`;
-   const values = [fhirResource.id, fhirResource.start, fhirResource.status, JSON.stringify(fhirResource)]; //eventually grab PatientId from actor/reference but which actor do we use?
+   const values = [fhirResource.id, fhirResource.start, fhirResource.status, JSON.stringify(fhirResource)];
 
   const pool = new Pool(credentials);
   await pool.connect().then(client => {
@@ -63,6 +59,5 @@ exports.helloPubSub = (event, context) => {
   const fhirResourcePromise = getFhirResource(fhirResourceType, fhirResourceId);
 
   fhirResourcePromise.then((fhirResourceJSON) =>  updateDB(fhirResourceJSON));    
-  //create transform function to flatten out the json object as best as we can
 };
 
