@@ -4,13 +4,13 @@ const config = {
         cloudRegion: 'us-east4',
         datasetId: 'datastore',
         fhirStoreId: 'adamStore',
-        googleAuthUrl: 'https://www.googleapis.com/auth/cloud-platform'
+        googleAuthUrl: 'https://www.googleapis.com/auth/cloud-platform',
+        secretName: 'hopperIntegrationFn'
     },
     dbCredentials: {
         databaseName: 'postgres',
         host: '/cloudsql/medtel-349114:us-east4:instance1',
         username: 'postgres',
-        password: 'password',
     }
 };
 

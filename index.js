@@ -1,6 +1,22 @@
 const { GoogleAuth } = require('google-auth-library');
 const { Pool } = require('pg');
+const { SecretManagerServiceClient } = require('@google-cloud/secret-manager');
 const config = require('./config');
+
+async function accessSecret() {
+  const { app: { secretName } } = config;
+
+  const client = new SecretManagerServiceClient();
+
+  // Access the secret.
+  const [accessResponse] = await client.accessSecretVersion({
+    name: `projects/medtel-349114/secrets/${secretName}/versions/latest`,
+  });
+
+  const responsePayload = accessResponse.payload.data.toString('utf8');
+  console.info(`Payload: ${responsePayload}`);
+  return responsePayload;
+}
 
 async function getFhirResource(fhirResourceType, fhirResourceId) {
   const { app: { projectId, cloudRegion, datasetId, fhirStoreId, googleAuthUrl } } = config;
@@ -21,7 +37,9 @@ async function getFhirResource(fhirResourceType, fhirResourceId) {
 };
 
 async function updateDB(fhirResource) {
-  const { dbCredentials: { databaseName, host, username, password } } = config;
+  const { dbCredentials: { databaseName, host, username } } = config;
+
+  const password = await accessSecret();
 
   const credentials = {
     user: username,
