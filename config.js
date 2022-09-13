@@ -5,13 +5,12 @@ const config = {
         datasetId: 'datastore',
         fhirStoreId: 'finalFhirStore',
         googleAuthUrl: 'https://www.googleapis.com/auth/cloud-platform',
-        secretName: 'hopperIntegrationFn'
+        secretName: 'hopperIntegration'
     },
     dbCredentials: {
         databaseName: 'postgres',
         host: '/cloudsql/mt-hp-s-dev-b7e1:us-east4:hopper-db-dev',
         username: 'postgres',
-        password: 'password.secure'
     }
 };
 
