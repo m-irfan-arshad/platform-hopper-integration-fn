@@ -1,9 +1,9 @@
 const config = {
     app: {
-        projectId: 'mt-hp-s-dev',
+        projectId: 'mt-hp-s-dev-b7e1',
         cloudRegion: 'us-east4',
         datasetId: 'datastore',
-        fhirStoreId: 'finalFhirStore',
+        fhirStoreId: 'fhirstore',
         googleAuthUrl: 'https://www.googleapis.com/auth/cloud-platform',
         secretName: 'hopperIntegration'
     },

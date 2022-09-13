@@ -4,21 +4,20 @@ const { SecretManagerServiceClient } = require('@google-cloud/secret-manager');
 const config = require('./config');
 
 async function accessSecret() {
-  const { app: { secretName } } = config;
+  const { app: { secretName, projectId } } = config;
 
   const client = new SecretManagerServiceClient();
 
   // Access the secret.
   const [accessResponse] = await client.accessSecretVersion({
-    name: `projects/medtel-349114/secrets/${secretName}/versions/latest`,
+    name: `projects/${projectId}/secrets/${secretName}/versions/latest`,
   });
 
   const responsePayload = accessResponse.payload.data.toString('utf8');
-  console.info(`Payload: ${responsePayload}`);
   return responsePayload;
 }
 async function getFhirResource (fhirResourceType, fhirResourceId) {
-  console.log("inside getFhirResource")
+  let response;
   const { app: { projectId, cloudRegion, datasetId, fhirStoreId, googleAuthUrl } } = config;
 
   const auth = new GoogleAuth({
@@ -30,14 +29,17 @@ async function getFhirResource (fhirResourceType, fhirResourceId) {
   const urlGet = `https://healthcare.googleapis.com/v1/projects/${projectId}/locations/${cloudRegion}/datasets/${datasetId}/fhirStores/${fhirStoreId}/fhir/${resourceType}/${resourceId}`;
 
   const client = await auth.getClient();
-  const response = await client.request({ url: urlGet, method: 'GET' });
-  const resource = response.data;
-  console.log(`Resource found: ${JSON.stringify(resource)}`);
-  return resource;
+
+  try {
+    response = await client.request({ url: urlGet, method: 'GET' });
+    const resource = response.data;
+    console.log(`Resource found: ${JSON.stringify(resource)}`);
+    return resource;
+  }
+  catch(error) {
+    console.log('error getting fhir resource', JSON.stringify(error))
+  }
 };
-
-module.exports.getFhirResource = getFhirResource
-
 
 function extractPatientFields(patientResource) {
   let mrn;
@@ -74,49 +76,39 @@ function extractEncounterFields(encounterResource) {
 
 async function extractAppointmentFields(appointmentResource, credentials) {
 
-  let procedureUnit;
-  let location;
   let fhirId;
   let proceduralistId;
   let patientId;
   let surgicalAssistance = [];
 
   appointmentResource.participant.forEach((function(resource) {
-    const resourceType = resource.actor.reference.split('/')[0];
-    const resourceId = resource.actor.reference.split('/')[1]
-    if (resourceType === 'Location') {
-      procedureUnit = resource.actor.name;
-      resource.actor.contact.forEach(contactResource=>{
-        if ("address" in contactResource) {
-          location = formatAddress(contactResource.address)
+    if (resource.actor) {
+      const resourceType = resource.actor.reference.split('/')[0];
+      const resourceId = resource.actor.reference.split('/')[1]
+
+      if (resourceType === 'Patient') {
+        fhirId = resourceId;
+      }
+
+      if (resourceType === 'Practitioner') {
+        if (resource.type[0].coding[0].display === 'Primary') {
+          proceduralistId = resourceId;
+        } else {
+          surgicalAssistance.push(resource)
         }
-      })
-      location
-    }
-
-    if (resourceType === 'Patient') {
-      fhirId = resourceId;
-    }
-
-    if (resourceType === 'Practitioner') {
-      if (resource.type[0].coding[0].display === 'Primary') {
-        proceduralistId = resourceId;
-      } else {
-        surgicalAssistance.push(resource)
       }
     }
-
   }));
 
 
   if (fhirId) {
     const pool = new Pool(credentials);
-    patientId = await pool.query("SELECT patient_id FROM patients WHERE fhir_resource_id = $1;", fhirId).rows[0];
+    patientId = await pool.query("SELECT patient_id FROM patients WHERE fhir_resource_id = $1;", [fhirId]);
+    patientId = patientId.rows[0].patient_id;
     await pool.end();
   }
   
- 
-  const row = [patientId, appointmentResource.start, location, proceduralistId, surgicalAssistance, appointmentResource.reason, procedureUnit];
+  const row = [fhirId, patientId, appointmentResource.start, proceduralistId, JSON.stringify(surgicalAssistance)];
   return row;
 }
 
@@ -124,8 +116,6 @@ async function updateDB(fhirResource, fhirResourceType) {
   const { dbCredentials: { databaseName, host, username } } = config;
 
   const password = await accessSecret();
-
-  console.log("Password: ", password)
 
   const credentials = {
     user: username,
@@ -147,11 +137,11 @@ async function updateDB(fhirResource, fhirResourceType) {
 
       break;
     case 'Appointment': 
-      values = extractAppointmentFields(fhirResource, credentials);
-      query = `INSERT INTO cases (patient_id, procedure_date, procedure_location, proceduralist_id, surgical_assistance, "procedures", procedure_unit, create_time, update_time)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
-        ON CONFLICT (fhir_resource_id) DO UPDATE SET (patient_id, procedure_date, procedure_location, proceduralist_id, surgical_assistance, "procedures", procedure_unit, create_time, update_time)
-        = ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())`;
+      values = await extractAppointmentFields(fhirResource, credentials);
+      query = `INSERT INTO cases (fhir_resource_id, patient_id, procedure_date, proceduralist_id, surgical_assistance, create_time, update_time)
+        VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+        ON CONFLICT (fhir_resource_id) DO UPDATE SET (fhir_resource_id, patient_id, procedure_date, proceduralist_id, surgical_assistance, create_time, update_time)
+        = ($1, $2, $3, $4, $5, NOW(), NOW())`;
       break;
     case 'Encounter':
       values = extractEncounterFields(fhirResource)
@@ -166,9 +156,8 @@ async function updateDB(fhirResource, fhirResourceType) {
   const pool = new Pool(credentials);
   await pool.connect().then(client => {
       return client.query(query, values)
-          .then(res => {
+          .then(() => {
               client.release();
-              console.log('response',res);
           })
           .catch(e => {
               client.release();
@@ -179,7 +168,7 @@ async function updateDB(fhirResource, fhirResourceType) {
   return pool;
 }
 
-exports.helloPubSub = (event, context) => {
+exports.helloPubSub = (event, context) => {  
   let data = event.data;
   let buff = Buffer.from(data, 'base64');
   let text = buff.toString('ascii');
