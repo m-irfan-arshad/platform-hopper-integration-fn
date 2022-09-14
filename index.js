@@ -74,7 +74,7 @@ function extractEncounterFields(encounterResource) {
   return [encounterResource.class]
 }
 
-async function extractAppointmentFields(appointmentResource, credentials) {
+async function extractAppointmentFields(appointmentResource, pool) {
 
   let fhirId;
   let proceduralistId;
@@ -102,17 +102,15 @@ async function extractAppointmentFields(appointmentResource, credentials) {
 
 
   if (fhirId) {
-    const pool = new Pool(credentials);
     patientId = await pool.query("SELECT patient_id FROM patients WHERE fhir_resource_id = $1;", [fhirId]);
     patientId = patientId.rows[0].patient_id;
-    await pool.end();
   }
   
   const row = [fhirId, patientId, appointmentResource.start, proceduralistId, JSON.stringify(surgicalAssistance)];
   return row;
 }
 
-async function updateDB(fhirResource, fhirResourceType) {
+async function updateDB(fhirResource, fhirResourceType, password) {
   const { dbCredentials: { databaseName, host, username } } = config;
 
   const password = await accessSecret();
@@ -124,6 +122,7 @@ async function updateDB(fhirResource, fhirResourceType) {
     password: password,
   };
 
+  const pool = new Pool(credentials);
   let values;
   let query;
 
@@ -137,7 +136,7 @@ async function updateDB(fhirResource, fhirResourceType) {
 
       break;
     case 'Appointment': 
-      values = await extractAppointmentFields(fhirResource, credentials);
+      values = await extractAppointmentFields(fhirResource, pool);
       query = `INSERT INTO cases (fhir_resource_id, patient_id, procedure_date, proceduralist_id, surgical_assistance, create_time, update_time)
         VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
         ON CONFLICT (fhir_resource_id) DO UPDATE SET (fhir_resource_id, patient_id, procedure_date, proceduralist_id, surgical_assistance, create_time, update_time)
@@ -153,7 +152,6 @@ async function updateDB(fhirResource, fhirResourceType) {
   }
 
 
-  const pool = new Pool(credentials);
   await pool.connect().then(client => {
       return client.query(query, values)
           .then(() => {
@@ -179,7 +177,6 @@ exports.helloPubSub = (event, context) => {
 
   fhirResourcePromise.then((fhirResourceJSON) =>  updateDB(fhirResourceJSON, fhirResourceType));    
 };
-
 
 /* Helper Funcs */
 
