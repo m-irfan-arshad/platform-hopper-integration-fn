@@ -1,15 +1,15 @@
 const config = {
     app: {
-        projectId: 'medtel-349114',
+        projectId: 'mt-hp-s-dev-b7e1',
         cloudRegion: 'us-east4',
         datasetId: 'datastore',
-        fhirStoreId: 'adamStore',
+        fhirStoreId: 'fhirstore',
         googleAuthUrl: 'https://www.googleapis.com/auth/cloud-platform',
-        secretName: 'hopperIntegrationFn'
+        secretName: 'hopperIntegration'
     },
     dbCredentials: {
         databaseName: 'postgres',
-        host: '/cloudsql/medtel-349114:us-east4:instance1',
+        host: '/cloudsql/mt-hp-s-dev-b7e1:us-east4:hopper-db-dev',
         username: 'postgres',
     }
 };
