@@ -76,23 +76,25 @@ function extractEncounterFields(encounterResource) {
 
 async function extractAppointmentFields(appointmentResource, pool) {
 
-  let fhirId;
-  let proceduralistId;
+  const appointmentFhirId = appointmentResource.id;
+
+  let patientFhirId;
+  let providerId;
   let patientId;
   let surgicalAssistance = [];
 
   appointmentResource.participant.forEach((function(resource) {
     if (resource.actor) {
       const resourceType = resource.actor.reference.split('/')[0];
-      const resourceId = resource.actor.reference.split('/')[1]
+      const resourceId = resource.actor.reference.split('/')[1];
 
       if (resourceType === 'Patient') {
-        fhirId = resourceId;
+        patientFhirId = resourceId;
       }
 
       if (resourceType === 'Practitioner') {
         if (resource.type[0].coding[0].display === 'Primary') {
-          proceduralistId = resourceId;
+          providerId = resourceId;
         } else {
           surgicalAssistance.push(resource)
         }
@@ -101,16 +103,16 @@ async function extractAppointmentFields(appointmentResource, pool) {
   }));
 
 
-  if (fhirId) {
-    patientId = await pool.query("SELECT patient_id FROM patients WHERE fhir_resource_id = $1;", [fhirId]);
+  if (patientFhirId) {
+    patientId = await pool.query("SELECT patient_id FROM patients WHERE fhir_resource_id = $1;", [patientFhirId]);
     patientId = patientId.rows[0].patient_id;
   }
   
-  const row = [fhirId, patientId, appointmentResource.start, proceduralistId, JSON.stringify(surgicalAssistance)];
+  const row = [appointmentFhirId, patientId, appointmentResource.start, providerId, JSON.stringify(surgicalAssistance)];
   return row;
 }
 
-async function updateDB(fhirResource, fhirResourceType, password) {
+async function updateDB(fhirResource, fhirResourceType) {
   const { dbCredentials: { databaseName, host, username } } = config;
 
   const password = await accessSecret();
