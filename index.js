@@ -37,7 +37,7 @@ async function getFhirResource (fhirResourceType, fhirResourceId) {
     return resource;
   }
   catch(error) {
-    console.log('error getting fhir resource', JSON.stringify(error))
+    throw new Error('error getting fhir resource', JSON.stringify(error));
   }
 };
 
@@ -75,40 +75,40 @@ function extractEncounterFields(encounterResource) {
 }
 
 async function extractAppointmentFields(appointmentResource, pool) {
-
-  const appointmentFhirId = appointmentResource.id;
-
-  let patientFhirId;
-  let providerId;
+  let providerName;
   let patientId;
-  let surgicalAssistance = [];
+  let locationName;
 
-  appointmentResource.participant.forEach((function(resource) {
-    if (resource.actor) {
-      const resourceType = resource.actor.reference.split('/')[0];
-      const resourceId = resource.actor.reference.split('/')[1];
-
-      if (resourceType === 'Patient') {
-        patientFhirId = resourceId;
-      }
-
-      if (resourceType === 'Practitioner') {
-        if (resource.type[0].coding[0].display === 'Primary') {
-          providerId = resourceId;
-        } else {
-          surgicalAssistance.push(resource)
+  try {
+    await Promise.all(appointmentResource.participant.map(async (resource) => {
+      if (resource.actor) {
+        const resourceType = resource.actor.reference.split('/')[0];
+        const resourceId = resource.actor.reference.split('/')[1];
+  
+        if (resourceType === 'Patient') {
+          patientId = await pool.query("SELECT patient_id FROM patients WHERE fhir_resource_id = $1;", [resourceId]);
+          patientId = patientId.rows[0].patient_id;  
+        }
+  
+        if (resourceType === 'Location') {
+          console.log("getting location object")
+          const locationObject = await getFhirResource('Location', resourceId);
+          locationName = locationObject.name;
+        }
+  
+        if (resourceType === 'Practitioner') {
+          if (resource.type[0].coding[0].display === 'Primary') {
+            const providerObject = await getFhirResource('Practitioner', resourceId);
+            providerName = providerObject.name[0].family + ', ' + providerObject.name[0].given[0];
+          }
         }
       }
-    }
-  }));
-
-
-  if (patientFhirId) {
-    patientId = await pool.query("SELECT patient_id FROM patients WHERE fhir_resource_id = $1;", [patientFhirId]);
-    patientId = patientId.rows[0].patient_id;
+    }));
+  } catch (err) {
+    throw new Error("Something went badly wrong! ", err);
   }
   
-  const row = [appointmentFhirId, patientId, appointmentResource.start, providerId, JSON.stringify(surgicalAssistance)];
+  const row = [appointmentResource.id, patientId, appointmentResource.start, providerName, locationName];
   return row;
 }
 
@@ -139,9 +139,9 @@ async function updateDB(fhirResource, fhirResourceType) {
       break;
     case 'Appointment': 
       values = await extractAppointmentFields(fhirResource, pool);
-      query = `INSERT INTO cases (fhir_resource_id, patient_id, procedure_date, proceduralist_id, surgical_assistance, create_time, update_time)
+      query = `INSERT INTO cases (fhir_resource_id, patient_id, procedure_date, provider_name, location_name, create_time, update_time)
         VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
-        ON CONFLICT (fhir_resource_id) DO UPDATE SET (fhir_resource_id, patient_id, procedure_date, proceduralist_id, surgical_assistance, create_time, update_time)
+        ON CONFLICT (fhir_resource_id) DO UPDATE SET (fhir_resource_id, patient_id, procedure_date, provider_name, location_name, create_time, update_time)
         = ($1, $2, $3, $4, $5, NOW(), NOW())`;
       break;
     case 'Encounter':
