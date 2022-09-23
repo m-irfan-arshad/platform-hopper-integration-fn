@@ -91,7 +91,6 @@ async function extractAppointmentFields(appointmentResource, pool) {
         }
   
         if (resourceType === 'Location') {
-          console.log("getting location object")
           const locationObject = await getFhirResource('Location', resourceId);
           locationName = locationObject.name;
         }
@@ -149,8 +148,7 @@ async function updateDB(fhirResource, fhirResourceType) {
       query = `UPDATE cases (admission_type) = ($1)`
 
     default:
-      console.log('err fhir resource was:', fhirResourceType)
-      break;
+      throw new Error('err fhir resource was:', fhirResourceType);
   }
 
 
@@ -161,7 +159,6 @@ async function updateDB(fhirResource, fhirResourceType) {
           })
           .catch(e => {
               client.release();
-              console.log(e.stack);
           })
   }).finally(() => pool.end());
 
