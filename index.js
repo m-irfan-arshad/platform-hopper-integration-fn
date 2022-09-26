@@ -37,7 +37,7 @@ async function getFhirResource (fhirResourceType, fhirResourceId) {
     return resource;
   }
   catch(error) {
-    console.log('error getting fhir resource', JSON.stringify(error))
+    throw new Error('error getting fhir resource', JSON.stringify(error));
   }
 };
 
@@ -75,42 +75,43 @@ function extractEncounterFields(encounterResource) {
 }
 
 async function extractAppointmentFields(appointmentResource, pool) {
-
-  let fhirId;
-  let proceduralistId;
+  let providerName;
   let patientId;
-  let surgicalAssistance = [];
+  let locationName;
 
-  appointmentResource.participant.forEach((function(resource) {
-    if (resource.actor) {
-      const resourceType = resource.actor.reference.split('/')[0];
-      const resourceId = resource.actor.reference.split('/')[1]
-
-      if (resourceType === 'Patient') {
-        fhirId = resourceId;
-      }
-
-      if (resourceType === 'Practitioner') {
-        if (resource.type[0].coding[0].display === 'Primary') {
-          proceduralistId = resourceId;
-        } else {
-          surgicalAssistance.push(resource)
+  try {
+    await Promise.all(appointmentResource.participant.map(async (resource) => {
+      if (resource.actor) {
+        const resourceType = resource.actor.reference.split('/')[0];
+        const resourceId = resource.actor.reference.split('/')[1];
+  
+        if (resourceType === 'Patient') {
+          patientId = await pool.query("SELECT patient_id FROM patients WHERE fhir_resource_id = $1;", [resourceId]);
+          patientId = patientId.rows[0].patient_id;  
+        }
+  
+        if (resourceType === 'Location') {
+          const locationObject = await getFhirResource('Location', resourceId);
+          locationName = locationObject.name;
+        }
+  
+        if (resourceType === 'Practitioner') {
+          if (resource.type[0].coding[0].display === 'Primary') {
+            const providerObject = await getFhirResource('Practitioner', resourceId);
+            providerName = providerObject.name[0].family + ', ' + providerObject.name[0].given[0];
+          }
         }
       }
-    }
-  }));
-
-
-  if (fhirId) {
-    patientId = await pool.query("SELECT patient_id FROM patients WHERE fhir_resource_id = $1;", [fhirId]);
-    patientId = patientId.rows[0].patient_id;
+    }));
+  } catch (err) {
+    throw new Error("Something went badly wrong! ", err);
   }
   
-  const row = [fhirId, patientId, appointmentResource.start, proceduralistId, JSON.stringify(surgicalAssistance)];
+  const row = [appointmentResource.id, patientId, appointmentResource.start, providerName, locationName];
   return row;
 }
 
-async function updateDB(fhirResource, fhirResourceType, password) {
+async function updateDB(fhirResource, fhirResourceType) {
   const { dbCredentials: { databaseName, host, username } } = config;
 
   const password = await accessSecret();
@@ -137,9 +138,9 @@ async function updateDB(fhirResource, fhirResourceType, password) {
       break;
     case 'Appointment': 
       values = await extractAppointmentFields(fhirResource, pool);
-      query = `INSERT INTO cases (fhir_resource_id, patient_id, procedure_date, proceduralist_id, surgical_assistance, create_time, update_time)
+      query = `INSERT INTO cases (fhir_resource_id, patient_id, procedure_date, provider_name, location_name, create_time, update_time)
         VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
-        ON CONFLICT (fhir_resource_id) DO UPDATE SET (fhir_resource_id, patient_id, procedure_date, proceduralist_id, surgical_assistance, create_time, update_time)
+        ON CONFLICT (fhir_resource_id) DO UPDATE SET (fhir_resource_id, patient_id, procedure_date, provider_name, location_name, create_time, update_time)
         = ($1, $2, $3, $4, $5, NOW(), NOW())`;
       break;
     case 'Encounter':
@@ -147,8 +148,7 @@ async function updateDB(fhirResource, fhirResourceType, password) {
       query = `UPDATE cases (admission_type) = ($1)`
 
     default:
-      console.log('err fhir resource was:', fhirResourceType)
-      break;
+      throw new Error('err fhir resource was:', fhirResourceType);
   }
 
 
@@ -159,7 +159,6 @@ async function updateDB(fhirResource, fhirResourceType, password) {
           })
           .catch(e => {
               client.release();
-              console.log(e.stack);
           })
   }).finally(() => pool.end());
 
